@@ -22,8 +22,14 @@
     createExportPayload,
     parseImportedSettings,
     validateConfigPayload,
-    testUrlAgainstRules
+    testUrlAgainstRules,
+    createRuleSetExport,
+    parseRuleSetPayload,
+    mergeRuleSet,
+    diffSettings,
+    MAX_MATCHABLE_URL_LENGTH
   } = core;
+  const matcher = globalThis.RegexTabKeeperMatcher;
 
   const MODE_INFO = {
     "keep-matching": {
@@ -56,6 +62,8 @@
     restoreStatus: { available: false, count: 0, closedAt: "" },
     configHandle: null,
     lastConfigFingerprint: "",
+    pendingConfig: null,
+    tabGroups: [],
     historyEntries: [],
     busy: false
   };
@@ -89,6 +97,9 @@
     duplicateRuleSetButton: $("#duplicateRuleSetButton"),
     renameRuleSetButton: $("#renameRuleSetButton"),
     deleteRuleSetButton: $("#deleteRuleSetButton"),
+    exportRuleSetButton: $("#exportRuleSetButton"),
+    importRuleSetButton: $("#importRuleSetButton"),
+    importRuleSetInput: $("#importRuleSetInput"),
     ruleSetMessage: $("#ruleSetMessage"),
     refreshPreviewButton: $("#refreshPreviewButton"),
     restoreButton: $("#restoreButton"),
@@ -106,6 +117,15 @@
     unlinkConfigFileButton: $("#unlinkConfigFileButton"),
     configFileInput: $("#configFileInput"),
     configFileMessage: $("#configFileMessage"),
+    configDiffPanel: $("#configDiffPanel"),
+    configDiffSummary: $("#configDiffSummary"),
+    configDiffList: $("#configDiffList"),
+    applyConfigDiffButton: $("#applyConfigDiffButton"),
+    cancelConfigDiffButton: $("#cancelConfigDiffButton"),
+    tabGroupsBadge: $("#tabGroupsBadge"),
+    tabGroupsList: $("#tabGroupsList"),
+    refreshTabGroupsButton: $("#refreshTabGroupsButton"),
+    tabGroupsMessage: $("#tabGroupsMessage"),
     testUrlInput: $("#testUrlInput"),
     testUrlButton: $("#testUrlButton"),
     testUrlSummary: $("#testUrlSummary"),
@@ -239,6 +259,7 @@
     renderNotice();
     renderRuleSets();
     renderRules();
+    renderTabGroups();
     renderHistory();
   }
 
@@ -405,15 +426,23 @@
     ];
     if (preview.mode !== "dedupe-url") parts.push(`有効なルール ${preview.activeRuleCount} 件`);
     if (preview.invalidRuleCount > 0) parts.push(`無効なルール ${preview.invalidRuleCount} 件`);
+    if (preview.unsafeRuleCount > 0) parts.push(`危険なため評価しないルール ${preview.unsafeRuleCount} 件`);
+    if (preview.protectedGroupIds && preview.protectedGroupIds.length > 0) parts.push(`保護グループ ${preview.protectedGroupIds.length} 件`);
     elements.previewSummary.textContent = `${parts.join(" ・ ")}。`;
 
     let runnable = preview.enabled && preview.close.length > 0;
     if (preview.mode !== "dedupe-url" && preview.activeRuleCount === 0) runnable = false;
     if (preview.windowScope === "current" && !Number.isInteger(preview.targetWindowId)) runnable = false;
+    if (preview.matchingTimedOut) runnable = false;
+    if (preview.blockedByUnsafe) runnable = false;
     elements.closeButton.disabled = !runnable || state.busy;
     elements.closeButton.textContent = `${info.button}（${preview.close.length} 件）`;
 
-    if (!preview.enabled) {
+    if (preview.matchingTimedOut) {
+      elements.previewSummary.textContent = "正規表現の評価が時間内に終わらなかったため、安全のため実行できません。ルールを見直してください。";
+    } else if (preview.blockedByUnsafe) {
+      elements.previewSummary.textContent = "危険な正規表現（過剰なバックトラッキング）が含まれているため、安全のため実行できません。ルールを見直してください。";
+    } else if (!preview.enabled) {
       elements.previewSummary.textContent = "拡張機能は無効です。有効にすると整理を実行できます。";
     } else if (preview.mode !== "dedupe-url" && preview.activeRuleCount === 0) {
       elements.previewSummary.textContent = "有効なルールがありません。安全のため実行できません。";
@@ -635,6 +664,132 @@
       await requestPreview({ silent: true });
     } catch (error) {
       setMessage(elements.ruleSetMessage, `削除できませんでした: ${error.message}`, "error");
+    }
+  }
+
+  function sanitizeFileName(name) {
+    return String(name || "rule-set")
+      .replace(/[\\/:*?"<>|\s]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 40) || "rule-set";
+  }
+
+  function exportRuleSet() {
+    const set = activeSet();
+    if (!set) {
+      setMessage(elements.ruleSetMessage, "書き出すルールセットがありません。", "error");
+      return;
+    }
+    const date = new Date().toISOString().slice(0, 10);
+    downloadJson(createRuleSetExport(set), `regex-tab-keeper-ruleset-${sanitizeFileName(set.name)}-${date}.json`);
+    setMessage(elements.ruleSetMessage, `ルールセット「${set.name}」を書き出しました（${set.rules.length} 件）。`, "success");
+  }
+
+  async function importRuleSet(file) {
+    if (!file) return;
+    try {
+      if (file.size > MAX_CONFIG_BYTES) throw new Error("設定ファイルが大きすぎます。1 MB 以下の JSON を選択してください。");
+      const incoming = parseRuleSetPayload(JSON.parse(await file.text()));
+      const outcome = mergeRuleSet(state.settings, incoming);
+      state.settings = outcome.settings;
+      await persistSettings();
+      renderAll();
+      resetForm();
+      await requestPreview({ silent: true });
+      setMessage(
+        elements.ruleSetMessage,
+        outcome.renamed
+          ? `ルールセット「${incoming.name}」を「${outcome.ruleSet.name}」として追加しました（名前が重複したため）。`
+          : `ルールセット「${outcome.ruleSet.name}」を追加しました（${outcome.ruleSet.rules.length} 件）。`,
+        "success"
+      );
+    } catch (error) {
+      setMessage(elements.ruleSetMessage, `ルールセットを読み込めませんでした: ${error instanceof Error ? error.message : "不明なエラー"}`, "error");
+    } finally {
+      elements.importRuleSetInput.value = "";
+    }
+  }
+
+  async function loadTabGroups() {
+    try {
+      const response = await sendMessage({ type: "getTabGroups" });
+      state.tabGroups = Array.isArray(response.groups) ? response.groups : [];
+      renderTabGroups();
+      return true;
+    } catch (error) {
+      state.tabGroups = [];
+      renderTabGroups();
+      setMessage(elements.tabGroupsMessage, `グループ一覧を取得できませんでした: ${error instanceof Error ? error.message : "不明なエラー"}`, "warning");
+      return false;
+    }
+  }
+
+  function groupDisplayName(group) {
+    return group.title && group.title.trim() ? group.title : "（名前のないグループ）";
+  }
+
+  function renderTabGroups() {
+    const { settings, tabGroups } = state;
+    const protectedIds = new Set(settings.protectedGroupIds);
+    elements.tabGroupsBadge.textContent = `${settings.protectedGroupIds.length}`;
+    elements.tabGroupsList.replaceChildren();
+
+    if (tabGroups.length === 0 && protectedIds.size === 0) {
+      const empty = document.createElement("p");
+      empty.className = "empty-state";
+      empty.textContent = "タブグループはありません。Chrome でグループを作ると、ここに表示されます。";
+      elements.tabGroupsList.append(empty);
+      return;
+    }
+
+    for (const group of tabGroups) {
+      const label = document.createElement("label");
+      label.className = "group-item";
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.checked = protectedIds.has(group.id);
+      checkbox.dataset.groupId = String(group.id);
+      const text = document.createElement("span");
+      text.className = "group-text";
+      const dot = document.createElement("span");
+      dot.className = `group-dot ${group.color || "grey"}`;
+      const name = document.createElement("span");
+      name.className = "group-name";
+      name.textContent = groupDisplayName(group);
+      const meta = document.createElement("span");
+      meta.className = "group-meta";
+      meta.textContent = `${group.tabCount} タブ ・ W${group.windowId}`;
+      text.append(dot, name, meta);
+      label.append(checkbox, text);
+      elements.tabGroupsList.append(label);
+    }
+
+    const knownIds = new Set(tabGroups.map((group) => group.id));
+    const missingIds = settings.protectedGroupIds.filter((id) => !knownIds.has(id));
+    if (missingIds.length > 0) {
+      const note = document.createElement("p");
+      note.className = "hint warning-text";
+      note.textContent = `閉じた、または見つからないグループが ${missingIds.length} 件保護されています。該当グループがないため、その保護は現在効果がありません。`;
+      elements.tabGroupsList.append(note);
+    }
+  }
+
+  async function toggleProtectedGroup(groupId, checked) {
+    const ids = new Set(state.settings.protectedGroupIds);
+    if (checked) ids.add(groupId);
+    else ids.delete(groupId);
+    state.settings = {
+      ...state.settings,
+      protectedGroupIds: [...ids]
+    };
+    try {
+      await persistSettings();
+      renderTabGroups();
+      setMessage(elements.tabGroupsMessage, checked ? "グループを保護しました。プレビューにも反映されます。" : "グループの保護を解除しました。", "success");
+      await requestPreview({ silent: true });
+    } catch (error) {
+      renderTabGroups();
+      setMessage(elements.tabGroupsMessage, `保護の設定を保存できませんでした: ${error instanceof Error ? error.message : "不明なエラー"}`, "error");
     }
   }
 
@@ -875,7 +1030,11 @@
       match: "一致",
       "no-match": "不一致",
       disabled: "停止中",
-      invalid: "構文エラー"
+      invalid: "構文エラー",
+      unsafe: "危険（評価しない）",
+      "too-long": "URL が長すぎる",
+      timeout: "タイムアウト",
+      error: "評価エラー"
     };
     for (const entry of result.results) {
       const item = document.createElement("li");
@@ -900,7 +1059,7 @@
     }
   }
 
-  function runUrlTest() {
+  async function runUrlTest() {
     const input = elements.testUrlInput.value.trim();
     if (!input) {
       setMessage(elements.testUrlMessage, "テストする URL を入力してください。", "error");
@@ -915,20 +1074,90 @@
       return;
     }
 
-    const result = testUrlAgainstRules(input, state.settings.rules, { mode: state.settings.mode });
+    const tooLong = input.length > MAX_MATCHABLE_URL_LENGTH;
+    const entries = state.settings.rules.map((rule) => {
+      const pattern = typeof rule.pattern === "string" ? rule.pattern.trim() : "";
+      const flags = typeof rule.flags === "string" ? rule.flags.trim() : "";
+      const enabled = rule.enabled !== false;
+      const base = { id: typeof rule.id === "string" ? rule.id : null, pattern, flags, enabled };
+      if (!enabled) return { ...base, status: "disabled" };
+      const validation = validateRuleInput(pattern, flags);
+      if (!validation.valid) return { ...base, status: "invalid", error: validation.message };
+      const risk = core.analyzeRegexRisk(pattern);
+      if (risk.level === "high") {
+        return { ...base, status: "unsafe", error: `危険な正規表現のため評価しません（${risk.reasons.join(" / ")}）。` };
+      }
+      if (tooLong) {
+        return { ...base, status: "too-long", error: `URL が ${MAX_MATCHABLE_URL_LENGTH} 文字を超えるため評価しません。` };
+      }
+      return { ...base, risk };
+    });
+
+    const evaluable = entries.filter((entry) => !entry.status);
+    let timedOut = false;
+    if (evaluable.length > 0) {
+      setMessage(elements.testUrlMessage, "正規表現を評価しています。", "");
+      const outcome = await matcher.matchRulesForUrl(evaluable, input, { timeoutMs: 1000 });
+      if (outcome.timedOut) {
+        timedOut = true;
+        for (const entry of evaluable) {
+          entry.status = "timeout";
+          entry.error = "評価が 1 秒以内に終わらなかったため中断しました。";
+        }
+      } else if (outcome.error || !outcome.matched) {
+        for (const entry of evaluable) {
+          entry.status = "error";
+          entry.error = outcome.error || "正規表現を評価できませんでした。";
+        }
+      } else {
+        evaluable.forEach((entry, index) => {
+          entry.status = outcome.matched[index] ? "match" : "no-match";
+        });
+      }
+    }
+
+    const matched = entries.some((entry) => entry.status === "match");
+    const activeRuleCount = entries.filter((entry) => entry.status === "match" || entry.status === "no-match").length;
+    const unsafeRuleCount = entries.filter((entry) => entry.status === "unsafe").length;
+    const result = {
+      url: input,
+      matched,
+      tooLong,
+      timedOut,
+      activeRuleCount,
+      unsafeRuleCount,
+      results: entries
+    };
+    result.wouldKeep = activeRuleCount > 0 && !tooLong && !timedOut
+      ? (state.settings.mode === "close-matching" ? !matched : matched)
+      : null;
+
     renderTestResults(result);
     setMessage(elements.testUrlMessage, "");
 
+    if (timedOut) {
+      elements.testUrlSummary.textContent = "評価が時間内に終わらなかったため中断しました（UI は停止していません）。危険なルールを見直してください。";
+      return;
+    }
     if (state.settings.mode === "dedupe-url") {
       elements.testUrlSummary.textContent = "重複URL整理モードではルールを使わないため、一致結果は分類に使われません。";
       return;
     }
-    if (result.activeRuleCount === 0) {
+    if (tooLong) {
+      elements.testUrlSummary.textContent = `URL が ${MAX_MATCHABLE_URL_LENGTH} 文字を超えるため、この URL のタブは安全のため残されます。`;
+      return;
+    }
+    if (unsafeRuleCount > 0 && activeRuleCount === 0) {
+      elements.testUrlSummary.textContent = "危険な正規表現が含まれているため、この状態では整理を実行できません。ルールを見直してください。";
+      return;
+    }
+    if (activeRuleCount === 0) {
       elements.testUrlSummary.textContent = "有効なルールがありません。この状態では整理を実行できません。";
       return;
     }
     const judgement = result.wouldKeep ? "「残す」" : "「閉じる」";
-    elements.testUrlSummary.textContent = `${MODE_INFO[state.settings.mode].label}: 一致 ${result.matched ? "あり" : "なし"} → この URL のタブは${judgement}対象です。`;
+    const caution = unsafeRuleCount > 0 ? "（危険なルールは評価から除外。実行は不可）" : "";
+    elements.testUrlSummary.textContent = `${MODE_INFO[state.settings.mode].label}: 一致 ${result.matched ? "あり" : "なし"} → この URL のタブは${judgement}対象です。${caution}`;
   }
 
   function openConfigDb() {
@@ -1008,6 +1237,128 @@
     return { text: await file.text(), name: file.name || handle.name || "設定ファイル" };
   }
 
+  function describeMode(value) {
+    return MODE_INFO[value] ? MODE_INFO[value].label : String(value);
+  }
+
+  function describeScope(value) {
+    return SCOPE_LABEL[value] || String(value);
+  }
+
+  function describeValue(key, value) {
+    if (key === "mode") return describeMode(value);
+    if (key === "windowScope") return describeScope(value);
+    return value;
+  }
+
+  function formatDiffRule(rule) {
+    const label = `/${rule.pattern}/${rule.flags}`;
+    return rule.enabled === false ? `${label}（停止中）` : label;
+  }
+
+  function appendDiffItem(kind, text) {
+    const item = document.createElement("li");
+    item.className = `diff-item ${kind}`;
+    item.textContent = text;
+    elements.configDiffList.append(item);
+  }
+
+  function renderConfigDiff(diff, sourceLabel) {
+    elements.configDiffList.replaceChildren();
+    let changeCount = 0;
+
+    for (const change of diff.scalarChanges || []) {
+      appendDiffItem("change", `${change.label}: ${describeValue(change.key, change.from)} → ${describeValue(change.key, change.to)}`);
+      changeCount += 1;
+    }
+
+    const ruleSetDiff = diff.ruleSets || {};
+    for (const set of ruleSetDiff.added || []) {
+      appendDiffItem("add", `ルールセットを追加: 「${set.name}」（${set.ruleCount} 件）`);
+      changeCount += 1;
+    }
+    for (const set of ruleSetDiff.removed || []) {
+      appendDiffItem("remove", `ルールセットを削除: 「${set.name}」（${set.ruleCount} 件）`);
+      changeCount += 1;
+    }
+    for (const rename of ruleSetDiff.renamed || []) {
+      appendDiffItem("change", `ルールセット名を変更: 「${rename.from}」→「${rename.to}」`);
+      changeCount += 1;
+    }
+    for (const entry of ruleSetDiff.changed || []) {
+      const { added = [], removed = [], modified = [] } = entry;
+      appendDiffItem(
+        "change",
+        `ルールセット「${entry.name}」: 追加 ${added.length} 件 / 削除 ${removed.length} 件 / 変更 ${modified.length} 件`
+      );
+      changeCount += added.length + removed.length + modified.length;
+      for (const rule of added) appendDiffItem("add", `+ ${formatDiffRule(rule)}（「${entry.name}」）`);
+      for (const rule of removed) appendDiffItem("remove", `- ${formatDiffRule(rule)}（「${entry.name}」）`);
+      for (const change of modified) {
+        appendDiffItem("change", `~ ${formatDiffRule(change.before)} → ${formatDiffRule(change.after)}（「${entry.name}」）`);
+      }
+    }
+    if (diff.activeRuleSet) {
+      appendDiffItem("change", `使用するルールセット: 「${diff.activeRuleSet.from}」→「${diff.activeRuleSet.to}」`);
+      changeCount += 1;
+    }
+    if (diff.protectedGroups) {
+      appendDiffItem("change", `保護するタブグループ: ${diff.protectedGroups.from} 件 → ${diff.protectedGroups.to} 件`);
+      changeCount += 1;
+    }
+
+    const warnings = diff.warnings && diff.warnings.length > 0 ? ` 注意: ${diff.warnings.join(" ")}` : "";
+    elements.configDiffSummary.textContent = `${sourceLabel} の内容を反映すると ${changeCount} 件の変更があります。適用前に内容を確認してください。${warnings}`;
+    elements.configDiffSummary.className = `diff-summary${warnings ? " warning" : ""}`;
+  }
+
+  function clearConfigDiff() {
+    state.pendingConfig = null;
+    elements.configDiffPanel.hidden = true;
+    elements.configDiffList.replaceChildren();
+    elements.configDiffSummary.textContent = "";
+  }
+
+  function showConfigDiff(prepared) {
+    const diff = diffSettings(state.settings, prepared.result.settings);
+    if (!diff.changed) {
+      clearConfigDiff();
+      return false;
+    }
+    state.pendingConfig = prepared;
+    renderConfigDiff(diff, prepared.sourceLabel);
+    elements.configDiffPanel.hidden = false;
+    return true;
+  }
+
+  async function applyPreparedConfig() {
+    const prepared = state.pendingConfig;
+    if (!prepared) return { applied: false };
+    const result = prepared.result;
+    state.settings = result.settings;
+    await persistSettings();
+    state.lastConfigFingerprint = prepared.fingerprint;
+    if (state.configHandle) {
+      try {
+        await saveConfigLink(state.configHandle);
+      } catch {
+        // 連携情報を保存できなくても、適用自体は継続する。
+      }
+    }
+    clearConfigDiff();
+    renderAll();
+    resetForm();
+    await requestPreview({ silent: true });
+
+    const warnings = result.warnings.length > 0 ? ` ${result.warnings.join(" ")}` : "";
+    setMessage(
+      elements.configFileMessage,
+      `${prepared.sourceLabel} を適用しました（有効なルール ${result.enabledRuleCount} 件 / ${MODE_INFO[result.settings.mode].label} / ${SCOPE_LABEL[result.settings.windowScope]}）。${warnings}`,
+      warnings ? "warning" : "success"
+    );
+    return { applied: true, settings: result.settings };
+  }
+
   async function applyConfigText(text, { sourceLabel, silent = false } = {}) {
     let payload;
     try {
@@ -1023,32 +1374,22 @@
 
     const fingerprint = fingerprintValue(payload);
     if (silent && fingerprint === state.lastConfigFingerprint) {
-      return { applied: false, settings: result.settings };
+      return { applied: false, unchanged: true, settings: result.settings };
     }
 
-    state.settings = result.settings;
-    await persistSettings();
-    state.lastConfigFingerprint = fingerprint;
-    if (state.configHandle) {
-      try {
-        await saveConfigLink(state.configHandle);
-      } catch {
-        // 連携情報を保存できなくても、適用自体は継続する。
+    const prepared = { result, fingerprint, sourceLabel };
+    if (!showConfigDiff(prepared)) {
+      state.lastConfigFingerprint = fingerprint;
+      if (state.configHandle) {
+        try {
+          await saveConfigLink(state.configHandle);
+        } catch {
+          // 変更なしの連携情報保存失敗は無視する。
+        }
       }
+      return { applied: false, unchanged: true, settings: result.settings };
     }
-    renderAll();
-    resetForm();
-    await requestPreview({ silent: true });
-
-    const warnings = result.warnings.length > 0 ? ` ${result.warnings.join(" ")}` : "";
-    if (!silent) {
-      setMessage(
-        elements.configFileMessage,
-        `${sourceLabel} を適用しました（有効なルール ${result.enabledRuleCount} 件 / ${MODE_INFO[result.settings.mode].label} / ${SCOPE_LABEL[result.settings.windowScope]}）。${warnings}`,
-        warnings ? "warning" : "success"
-      );
-    }
-    return { applied: true, settings: result.settings };
+    return { applied: false, pending: true, settings: result.settings };
   }
 
   async function syncLinkedConfigFile({ silent = true, interactive = false } = {}) {
@@ -1056,11 +1397,21 @@
     try {
       const file = await readConfigFile(state.configHandle, { interactive });
       const outcome = await applyConfigText(file.text, { sourceLabel: file.name, silent });
-      elements.configFileStatus.textContent = `連携中: ${file.name}`;
-      if (outcome.applied && silent) {
-        setMessage(elements.configFileMessage, `設定ファイル（${file.name}）の変更を反映しました。`, "success");
+      if (outcome.pending) {
+        elements.configFileStatus.textContent = `連携中: ${file.name}（未適用の変更あり）`;
+        setMessage(
+          elements.configFileMessage,
+          `設定ファイル（${file.name}）に変更があります。差分を確認して「変更内容を適用」を押してください。`,
+          "warning"
+        );
+      } else if (outcome.applied) {
+        elements.configFileStatus.textContent = `連携中: ${file.name}`;
+        if (silent) setMessage(elements.configFileMessage, `設定ファイル（${file.name}）の変更を反映しました。`, "success");
+      } else {
+        elements.configFileStatus.textContent = `連携中: ${file.name}`;
+        if (!silent) setMessage(elements.configFileMessage, `設定ファイル（${file.name}）に変更はありません。`, "");
       }
-      return outcome.applied;
+      return Boolean(outcome.applied);
     } catch (error) {
       const message = error instanceof Error ? error.message : "設定ファイルを読み込めませんでした。";
       setMessage(elements.configFileMessage, `${message}（現在の設定で続行します）`, "warning");
@@ -1086,8 +1437,14 @@
       setConfigButtons();
       setMessage(elements.configFileMessage, "");
       const file = await readConfigFile(handle, { interactive: true });
-      await applyConfigText(file.text, { sourceLabel: file.name });
-      elements.configFileStatus.textContent = `連携中: ${file.name}`;
+      const outcome = await applyConfigText(file.text, { sourceLabel: file.name });
+      if (outcome.pending) {
+        elements.configFileStatus.textContent = `連携中: ${file.name}（未適用の変更あり）`;
+        setMessage(elements.configFileMessage, "ファイルの内容を確認し、差分を確認してから適用してください。", "warning");
+      } else {
+        elements.configFileStatus.textContent = `連携中: ${file.name}`;
+        setMessage(elements.configFileMessage, "選択した設定ファイルに変更はありませんでした。", "");
+      }
     } catch (error) {
       if (error && error.name === "AbortError") return;
       state.configHandle = null;
@@ -1112,6 +1469,7 @@
     }
     state.configHandle = null;
     state.lastConfigFingerprint = "";
+    clearConfigDiff();
     setConfigButtons();
     elements.configFileStatus.textContent = "設定ファイルは未選択です。";
     setMessage(elements.configFileMessage, "設定ファイルとの連携を解除しました。", "success");
@@ -1143,8 +1501,14 @@
     if (!file) return;
     try {
       if (file.size > MAX_CONFIG_BYTES) throw new Error("設定ファイルが大きすぎます。1 MB 以下の JSON を選択してください。");
-      await applyConfigText(await file.text(), { sourceLabel: file.name });
-      elements.configFileStatus.textContent = `読み込み: ${file.name}（連携は保持されません）`;
+      const outcome = await applyConfigText(await file.text(), { sourceLabel: file.name });
+      if (outcome.pending) {
+        elements.configFileStatus.textContent = `読み込み: ${file.name}（未適用の変更あり）`;
+        setMessage(elements.configFileMessage, "差分を確認して「変更内容を適用」を押してください。", "warning");
+      } else {
+        elements.configFileStatus.textContent = `読み込み: ${file.name}（連携は保持されません）`;
+        setMessage(elements.configFileMessage, "選択した設定ファイルに変更はありませんでした。", "");
+      }
     } catch (error) {
       setMessage(elements.configFileMessage, `${error instanceof Error ? error.message : "設定ファイルを読み込めませんでした。"}`, "error");
     } finally {
@@ -1231,6 +1595,9 @@
     elements.duplicateRuleSetButton.addEventListener("click", () => createNewRuleSet({ duplicate: true }));
     elements.renameRuleSetButton.addEventListener("click", renameActiveRuleSet);
     elements.deleteRuleSetButton.addEventListener("click", deleteActiveRuleSet);
+    elements.exportRuleSetButton.addEventListener("click", exportRuleSet);
+    elements.importRuleSetButton.addEventListener("click", () => elements.importRuleSetInput.click());
+    elements.importRuleSetInput.addEventListener("change", () => importRuleSet(elements.importRuleSetInput.files && elements.importRuleSetInput.files[0]));
 
     elements.refreshPreviewButton.addEventListener("click", async () => {
       await syncLinkedConfigFile({ silent: true });
@@ -1243,6 +1610,19 @@
     elements.reloadConfigFileButton.addEventListener("click", reloadConfigFile);
     elements.unlinkConfigFileButton.addEventListener("click", unlinkConfigFile);
     elements.configFileInput.addEventListener("change", handleConfigInput);
+    elements.applyConfigDiffButton.addEventListener("click", applyPreparedConfig);
+    elements.cancelConfigDiffButton.addEventListener("click", () => {
+      clearConfigDiff();
+      setMessage(elements.configFileMessage, "設定ファイルの変更を適用せずに取り消しました。", "");
+    });
+
+    elements.refreshTabGroupsButton.addEventListener("click", loadTabGroups);
+    elements.tabGroupsList.addEventListener("change", (event) => {
+      const checkbox = event.target.closest("input[data-group-id]");
+      if (!checkbox) return;
+      const groupId = Number.parseInt(checkbox.dataset.groupId, 10);
+      if (Number.isFinite(groupId)) toggleProtectedGroup(groupId, checkbox.checked);
+    });
 
     elements.testUrlButton.addEventListener("click", runUrlTest);
     elements.testUrlInput.addEventListener("keydown", (event) => {
@@ -1271,6 +1651,7 @@
     await requestPreview({ silent: true });
     await refreshRestoreStatus();
     await loadHistory();
+    await loadTabGroups();
   }
 
   init();

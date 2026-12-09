@@ -1,8 +1,9 @@
-importScripts("core.js");
+importScripts("core.js", "matcher-client.js");
 
 const {
   normalizeSettings,
   classifyTabs,
+  compileEnabledRules,
   sanitizeClosedTabs,
   sanitizeHistory,
   appendHistoryEntry,
@@ -12,6 +13,9 @@ const {
   normalizeWindowScope,
   getTabUrl
 } = RegexTabKeeperCore;
+
+const { matchUrls } = RegexTabKeeperMatcher;
+const MATCH_TIMEOUT_MS = 1500;
 
 function storageGet(keys) {
   return new Promise((resolve, reject) => {
@@ -65,6 +69,38 @@ function queryAllTabs() {
       resolve(Array.isArray(tabs) ? tabs : []);
     });
   });
+}
+
+function queryTabGroups() {
+  return new Promise((resolve) => {
+    try {
+      if (!chrome.tabGroups || typeof chrome.tabGroups.query !== "function") {
+        resolve([]);
+        return;
+      }
+      chrome.tabGroups.query({}, (groups) => {
+        if (chrome.runtime.lastError) {
+          resolve([]);
+          return;
+        }
+        resolve(Array.isArray(groups) ? groups : []);
+      });
+    } catch {
+      resolve([]);
+    }
+  });
+}
+
+async function getTabGroups(tabs = null) {
+  const groups = await queryTabGroups();
+  const allTabs = Array.isArray(tabs) ? tabs : await queryAllTabs();
+  return groups.map((group) => ({
+    id: group.id,
+    title: typeof group.title === "string" ? group.title : "",
+    color: typeof group.color === "string" ? group.color : "grey",
+    windowId: Number.isInteger(group.windowId) ? group.windowId : null,
+    tabCount: allTabs.filter((tab) => tab && tab.groupId === group.id).length
+  }));
 }
 
 function removeTabs(tabIds) {
@@ -205,9 +241,27 @@ async function buildPreview(message = {}) {
   const tabs = settings.windowScope === "current" && targetWindowId !== null
     ? allTabs.filter((tab) => tab && tab.windowId === targetWindowId)
     : allTabs;
+
+  const compiled = compileEnabledRules(settings.rules).compiled;
+  let matchedUrls = null;
+  let matchingTimedOut = false;
+  if (settings.mode !== "dedupe-url" && compiled.length > 0) {
+    const outcome = await matchUrls(compiled, tabs.map((tab) => getTabUrl(tab)), { timeoutMs: MATCH_TIMEOUT_MS });
+    if (outcome.timedOut) {
+      matchingTimedOut = true;
+    } else if (outcome.matched) {
+      matchedUrls = outcome.matched;
+    } else if (outcome.error) {
+      throw new Error(`正規表現を評価できませんでした: ${outcome.error}`);
+    }
+  }
+
   const result = classifyTabs(tabs, settings.rules, {
     mode: settings.mode,
-    protectPinned: settings.protectPinned
+    protectPinned: settings.protectPinned,
+    protectedGroupIds: settings.protectedGroupIds,
+    matchedUrls,
+    skipMatching: matchingTimedOut
   });
   const reasonByTab = new Map();
   for (const decision of result.decisions || []) reasonByTab.set(decision.tab, decision.reason);
@@ -216,6 +270,12 @@ async function buildPreview(message = {}) {
     if (tab && Number.isInteger(tab.windowId)) windowIds.add(tab.windowId);
   }
 
+  const groups = await getTabGroups(allTabs);
+  const protectedGroups = settings.protectedGroupIds
+    .map((id) => groups.find((group) => group.id === id))
+    .filter(Boolean)
+    .map((group) => ({ id: group.id, title: group.title }));
+
   const toPreviewTab = (tab) => ({
     id: tab && Number.isInteger(tab.id) ? tab.id : null,
     title: tab && typeof tab.title === "string" && tab.title ? tab.title : "（タイトルなし）",
@@ -223,6 +283,7 @@ async function buildPreview(message = {}) {
     windowId: tab && Number.isInteger(tab.windowId) ? tab.windowId : null,
     index: tab && Number.isInteger(tab.index) ? tab.index : null,
     pinned: Boolean(tab && tab.pinned === true),
+    groupId: tab && Number.isInteger(tab.groupId) ? tab.groupId : null,
     reason: reasonByTab.get(tab) || ""
   });
 
@@ -232,9 +293,14 @@ async function buildPreview(message = {}) {
     windowScope: settings.windowScope,
     targetWindowId,
     protectPinned: settings.protectPinned,
+    protectedGroupIds: settings.protectedGroupIds,
+    protectedGroups,
     historyEnabled: settings.historyEnabled,
     historySaveTabUrls: settings.historySaveTabUrls,
     activeRuleCount: result.activeRuleCount,
+    unsafeRuleCount: result.unsafe.length,
+    blockedByUnsafe: Boolean(result.blockedByUnsafe),
+    matchingTimedOut,
     windowCount: windowIds.size,
     keep: result.keep.map(toPreviewTab),
     close: result.close.map(toPreviewTab),
@@ -243,6 +309,7 @@ async function buildPreview(message = {}) {
     tabsFingerprint: fingerprintValue((result.decisions || []).map((decision) => ({
       id: decision.tab && Number.isInteger(decision.tab.id) ? decision.tab.id : null,
       windowId: decision.tab && Number.isInteger(decision.tab.windowId) ? decision.tab.windowId : null,
+      groupId: decision.tab && Number.isInteger(decision.tab.groupId) ? decision.tab.groupId : null,
       url: getTabUrl(decision.tab),
       pinned: Boolean(decision.tab && decision.tab.pinned === true),
       decision: decision.decision
@@ -266,8 +333,14 @@ async function closeNonMatchingTabs(message = {}) {
     if (!preview.enabled) {
       throw new Error("拡張機能は無効です。設定で有効にしてください。");
     }
+    if (preview.blockedByUnsafe) {
+      throw new Error("危険な正規表現（過剰なバックトラッキング）が含まれているため、安全のためタブを閉じませんでした。ルールを見直してください。");
+    }
     if (preview.mode !== "dedupe-url" && preview.activeRuleCount === 0) {
       throw new Error("有効な URL 正規表現がありません。安全のためタブを閉じませんでした。");
+    }
+    if (preview.matchingTimedOut) {
+      throw new Error("正規表現の評価が時間内に終わらなかったため、安全のためタブを閉じませんでした。ルールを見直してください。");
     }
 
     const closeEntries = preview.close.filter((tab) => Number.isInteger(tab.id));
@@ -416,6 +489,13 @@ function handleMessage(message, _sender, sendResponse) {
     return true;
   }
 
+  if (message.type === "getTabGroups") {
+    getTabGroups()
+      .then((groups) => sendResponse({ ok: true, groups }))
+      .catch((error) => sendResponse({ ok: false, message: error instanceof Error ? error.message : "タブグループを取得できませんでした。" }));
+    return true;
+  }
+
   if (message.type === "getHistory") {
     getHistory()
       .then((entries) => sendResponse({ ok: true, entries }))
@@ -462,6 +542,7 @@ if (typeof module !== "undefined" && module.exports) {
     getLastClosedBatch,
     getHistory,
     clearHistory,
-    getRestoreStatus
+    getRestoreStatus,
+    getTabGroups
   };
 }

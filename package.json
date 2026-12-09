@@ -1,12 +1,13 @@
 {
   "name": "regex-tab-keeper",
-  "version": "2.0.0",
+  "version": "2.2.0",
   "private": true,
   "description": "A Manifest V3 Chrome extension that keeps tabs matching URL regular expressions.",
   "scripts": {
     "check": "node --check core.js && node --check background.js && node --check popup.js && node --check tools/validate-config.js && node --test",
     "test": "node --test",
-    "validate-config": "node tools/validate-config.js"
+    "validate-config": "node tools/validate-config.js",
+    "dist": "node scripts/build-dist.mjs"
   },
   "engines": {
     "node": ">=20"
