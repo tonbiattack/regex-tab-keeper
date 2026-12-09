@@ -107,6 +107,51 @@ test("testUrlAgainstRules explains each rule and the mode decision", () => {
   assert.equal(core.testUrlAgainstRules("https://example.test/", [], { mode: "keep-matching" }).wouldKeep, null);
 });
 
+test("ships initial rules for common sites and matches their URLs", () => {
+  const defaults = core.DEFAULT_SETTINGS.rules;
+  assert.equal(defaults.length, core.DEFAULT_SITE_RULES.length);
+  assert.ok(defaults.length >= 10, "よく使うサイトをある程度登録しておく");
+
+  const urls = [
+    "https://github.com/tonbiattack/regex-tab-keeper",
+    "https://docs.google.com/document/d/abc",
+    "https://mail.google.com/mail/u/0/",
+    "https://www.notion.so/workspace",
+    "https://app.slack.com/client/T1",
+    "https://www.youtube.com/watch?v=1",
+    "https://x.com/home",
+    "https://qiita.com/teni2/items/1",
+    "https://zenn.dev/teni2",
+    "https://www.amazon.co.jp/dp/B0",
+    "https://chatgpt.com/",
+    "https://claude.ai/chat",
+    "https://chat.deepseek.com/"
+  ];
+  for (const url of urls) {
+    assert.equal(core.testUrlAgainstRules(url, defaults).wouldKeep, true, url);
+  }
+  assert.equal(core.testUrlAgainstRules("https://evilgithub.com/", defaults).wouldKeep, false);
+  assert.equal(core.testUrlAgainstRules("https://example.com/", defaults).wouldKeep, false);
+});
+
+test("applies default sites to empty storage but keeps explicit empty rules", () => {
+  const empty = core.applyDefaults({});
+  assert.equal(empty.rules.length, core.DEFAULT_SITE_RULES.length);
+  assert.deepEqual(empty.rules.map((rule) => rule.id), core.DEFAULT_SITE_RULES.map((rule) => rule.id));
+  assert.equal(empty.ruleSets.length, 1);
+
+  const cleared = core.applyDefaults({ rules: [], ruleSets: [] });
+  assert.equal(cleared.rules.length, 0, "明示的な空ルールは既定値で上書きしない");
+
+  const importedEmpty = core.applyDefaults(core.normalizeSettings({
+    enabled: true,
+    rules: [],
+    ruleSets: [{ id: "empty", name: "空", rules: [] }],
+    activeRuleSetId: "empty"
+  }));
+  assert.equal(importedEmpty.rules.length, 0);
+});
+
 test("rule set operations rename, duplicate, switch, and never remove the last set", () => {
   const base = core.normalizeSettings({
     rules: [{ id: "keep", pattern: "example", flags: "", enabled: true }]

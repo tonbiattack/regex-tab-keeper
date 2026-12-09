@@ -1,9 +1,26 @@
 (() => {
   "use strict";
 
+  // よく使うサイトの初期ルール。chrome-tab-organizer のグループ定義を参考にしている。
+  const DEFAULT_SITE_RULES = Object.freeze([
+    Object.freeze({ id: "site-github", pattern: "^https://(?:[^/]+\\.)?github\\.com(?:/|$)", flags: "i", enabled: true }),
+    Object.freeze({ id: "site-google-workspace", pattern: "^https://(?:docs|drive|sheets|slides)\\.google\\.com/", flags: "i", enabled: true }),
+    Object.freeze({ id: "site-gmail", pattern: "^https://mail\\.google\\.com/", flags: "i", enabled: true }),
+    Object.freeze({ id: "site-notion", pattern: "^https://(?:[^/]+\\.)?notion\\.(?:so|site)/", flags: "i", enabled: true }),
+    Object.freeze({ id: "site-slack", pattern: "^https://app\\.slack\\.com/", flags: "i", enabled: true }),
+    Object.freeze({ id: "site-youtube", pattern: "^https://(?:[^/]+\\.)?(?:youtube\\.com|youtu\\.be)/", flags: "i", enabled: true }),
+    Object.freeze({ id: "site-x", pattern: "^https://(?:[^/]+\\.)?(?:x\\.com|twitter\\.com|t\\.co)/", flags: "i", enabled: true }),
+    Object.freeze({ id: "site-qiita", pattern: "^https://qiita\\.com/", flags: "i", enabled: true }),
+    Object.freeze({ id: "site-zenn", pattern: "^https://zenn\\.dev/", flags: "i", enabled: true }),
+    Object.freeze({ id: "site-amazon", pattern: "^https://(?:[^/]+\\.)?amazon\\.co\\.jp/", flags: "i", enabled: true }),
+    Object.freeze({ id: "site-chatgpt", pattern: "^https://(?:chatgpt\\.com|chat\\.openai\\.com)/", flags: "i", enabled: true }),
+    Object.freeze({ id: "site-claude", pattern: "^https://claude\\.ai/", flags: "i", enabled: true }),
+    Object.freeze({ id: "site-deepseek", pattern: "^https://(?:chat\\.)?deepseek\\.com/", flags: "i", enabled: true })
+  ]);
+
   const DEFAULT_SETTINGS = Object.freeze({
     enabled: true,
-    rules: [],
+    rules: DEFAULT_SITE_RULES,
     mode: "keep-matching",
     windowScope: "all",
     protectPinned: true,
@@ -376,6 +393,12 @@
       ruleSets: ruleSets.map((set) => ({ ...set, rules: cloneRules(set.rules) })),
       rules: cloneRules(activeSet ? activeSet.rules : topRules)
     };
+  }
+
+  // 保存値に既定値を補ってから正規化する。空のストレージでも初期ルールが有効になる。
+  function applyDefaults(rawValue) {
+    const raw = rawValue && typeof rawValue === "object" && !Array.isArray(rawValue) ? rawValue : {};
+    return normalizeSettings({ ...DEFAULT_SETTINGS, ...raw });
   }
 
   function getActiveRuleSet(settings) {
@@ -1004,6 +1027,8 @@
 
   const api = {
     DEFAULT_SETTINGS,
+    DEFAULT_SITE_RULES,
+    applyDefaults,
     MAX_RULES,
     MAX_PATTERN_LENGTH,
     MAX_RULE_SETS,
