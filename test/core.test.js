@@ -245,3 +245,79 @@ test("validateConfigPayload reports errors and warnings without applying", () =>
   assert.equal(disabled.valid, true);
   assert.match(disabled.warnings.join("\n"), /設定が無効/);
 });
+
+test("detects risky regexes and rejects them before evaluation", () => {
+  assert.equal(core.analyzeRegexRisk("^https://example\\.com/").level, "low");
+  assert.equal(core.analyzeRegexRisk("(a+)+$").level, "high");
+  assert.equal(core.analyzeRegexRisk("(.*)*").level, "high");
+});
+
+test("evaluates one URL per rule with risk and length guards", () => {
+  const url = "https://docs.example.com/guide";
+  assert.equal(core.matchUrlAgainstRule(url, { pattern: "^https://docs", flags: "", enabled: true }).status, "match");
+  assert.equal(core.matchUrlAgainstRule(url, { pattern: "example\\.com", flags: "g", enabled: true }).status, "match");
+  assert.equal(core.matchUrlAgainstRule(url, { pattern: "^https://docs", flags: "", enabled: false }).status, "disabled");
+  assert.equal(core.matchUrlAgainstRule(url, { pattern: "[", flags: "", enabled: true }).status, "invalid");
+  assert.equal(core.matchUrlAgainstRule(url, { pattern: "(a+)+$", flags: "", enabled: true }).status, "unsafe");
+  const longUrl = "https://example.com/" + "a".repeat(core.MAX_MATCHABLE_URL_LENGTH);
+  assert.equal(core.matchUrlAgainstRule(longUrl, { pattern: ".*", flags: "", enabled: true }).status, "too-long");
+  assert.equal(core.validateUrlForMatching("").ok, false);
+});
+
+test("blocks rule-based classification when a dangerous rule is enabled", () => {
+  const result = core.classifyTabs([tab(1, "https://example.com/")], [
+    { id: "safe", pattern: "^https://example\\.com/", flags: "", enabled: true },
+    { id: "unsafe", pattern: "(a+)+$", flags: "", enabled: true }
+  ], { mode: "keep-matching" });
+  assert.equal(result.blockedByUnsafe, true);
+  assert.equal(result.close.length, 0);
+  assert.equal(result.decisions[0].decision, "keep");
+  assert.match(result.decisions[0].reason, /危険な正規表現/);
+});
+
+test("protects long URLs and protected tab groups during classification", () => {
+  const longUrl = "https://example.com/" + "a".repeat(core.MAX_MATCHABLE_URL_LENGTH);
+  const result = core.classifyTabs([
+    tab(1, longUrl),
+    tab(2, "https://example.com/grouped", { groupId: 7 })
+  ], [{ id: "all", pattern: ".*", flags: "", enabled: true }], { mode: "keep-matching", protectedGroupIds: [7] });
+  assert.equal(result.close.length, 0);
+  assert.match(result.decisions.find((entry) => entry.tab.id === 1).reason, /URL/);
+  assert.match(result.decisions.find((entry) => entry.tab.id === 2).reason, /グループ/);
+});
+
+test("normalizes protected group ids and caps their count", () => {
+  assert.deepEqual(core.normalizeProtectedGroupIds([1, 1, "2", -3, 3.5, 4, 4, 5]), [1, 4, 5]);
+  const many = core.normalizeProtectedGroupIds(Array.from({ length: core.MAX_PROTECTED_GROUPS + 5 }, (_, index) => index + 1));
+  assert.equal(many.length, core.MAX_PROTECTED_GROUPS);
+});
+
+test("diffs settings for review before applying", () => {
+  const previous = core.normalizeSettings({ enabled: true, mode: "keep-matching", rules: [{ id: "a", pattern: "a", flags: "", enabled: true }] });
+  const next = core.normalizeSettings({ enabled: true, mode: "close-matching", rules: [
+    { id: "a", pattern: "a", flags: "i", enabled: true },
+    { id: "b", pattern: "b", flags: "", enabled: true }
+  ] });
+  const diff = core.diffSettings(previous, next);
+  assert.deepEqual(diff.scalarChanges.map((change) => change.key), ["mode"]);
+  const changedSet = diff.ruleSets.changed[0];
+  assert.equal(changedSet.added.length, 1);
+  assert.equal(changedSet.modified.length, 1);
+  assert.equal(diff.changed, true);
+});
+
+test("exports, parses, and merges rule sets with rename collision handling", () => {
+  const set = core.createRuleSet("Work", [{ id: "w", pattern: "^https://work", flags: "", enabled: true }]);
+  const exported = core.createRuleSetExport(set);
+  assert.equal(exported.format, "regex-tab-keeper-rule-set");
+  assert.equal(exported.version, 1);
+  const parsed = core.parseRuleSetPayload(exported);
+  assert.equal(parsed.name, "Work");
+  assert.throws(() => core.parseRuleSetPayload({ ruleSet: { name: "x", rules: [{ pattern: "[" }] } }), /正規表現/);
+
+  const settings = core.normalizeSettings({ ruleSets: [core.createRuleSet("Work", [])] });
+  const merged = core.mergeRuleSet(settings, { name: "Work", rules: [{ id: "z", pattern: "z", flags: "", enabled: true }] });
+  assert.equal(merged.renamed, true);
+  assert.equal(merged.settings.ruleSets.length, 2);
+  assert.equal(merged.settings.ruleSets[1].name, "Work (2)");
+});

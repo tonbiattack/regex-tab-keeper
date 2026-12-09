@@ -6,6 +6,7 @@ const test = require("node:test");
 
 const backgroundPath = path.resolve(__dirname, "../background.js");
 const corePath = path.resolve(__dirname, "../core.js");
+const matcherPath = path.resolve(__dirname, "../matcher-client.js");
 
 function loadBackground({ settings, tabs, closedBatch = null }) {
   const calls = { query: [], remove: [], create: [], listeners: [], set: [] };
@@ -14,10 +15,19 @@ function loadBackground({ settings, tabs, closedBatch = null }) {
     store.lastClosedBatch = closedBatch;
   }
   global.RegexTabKeeperCore = undefined;
-  global.importScripts = (file) => {
-    assert.equal(file, "core.js");
-    delete require.cache[corePath];
-    global.RegexTabKeeperCore = require(corePath);
+  global.RegexTabKeeperMatcher = undefined;
+  global.importScripts = (...files) => {
+    for (const file of files) {
+      if (file === "core.js") {
+        delete require.cache[corePath];
+        global.RegexTabKeeperCore = require(corePath);
+      } else if (file === "matcher-client.js") {
+        delete require.cache[matcherPath];
+        global.RegexTabKeeperMatcher = require(matcherPath);
+      } else {
+        assert.fail(`unexpected importScripts file: ${file}`);
+      }
+    }
   };
   global.chrome = {
     runtime: {
@@ -331,4 +341,27 @@ test("tab list export respects fields, scope, and transforms", async () => {
   assert.deepEqual(response.payload.tabs[0], { title: "Docs", url: "https://docs.example.com/guide", pinned: true });
   assert.equal(response.payload.format, "regex-tab-keeper-tabs");
   assert.equal(response.payload.version, 1);
+});
+
+test("preview and close refuse to run when a dangerous regex is enabled", async () => {
+  const { background, calls } = loadBackground({
+    settings: {
+      enabled: true,
+      mode: "close-matching",
+      rules: [{ id: "unsafe", pattern: "(a+)+$", flags: "", enabled: true }]
+    },
+    tabs: [
+      { id: 1, windowId: 10, title: "X", url: "https://example.com/" }
+    ]
+  });
+
+  const preview = await request(background.handleMessage, { type: "getPreview" });
+  assert.equal(preview.ok, true);
+  assert.equal(preview.preview.blockedByUnsafe, true);
+  assert.equal(preview.preview.close.length, 0);
+
+  const close = await request(background.handleMessage, { type: "closeNonMatchingTabs" });
+  assert.equal(close.ok, false);
+  assert.match(close.message, /危険な正規表現/);
+  assert.deepEqual(calls.remove, []);
 });

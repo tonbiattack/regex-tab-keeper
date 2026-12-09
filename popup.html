@@ -118,7 +118,12 @@
           <button id="renameRuleSetButton" class="secondary" type="button">名前変更</button>
           <button id="deleteRuleSetButton" class="text-button danger-outline" type="button">削除</button>
         </div>
-        <p class="hint">切り替えだけではタブを閉じません。新規作成時は現在のルールをコピーします。</p>
+        <div class="button-row form-buttons">
+          <button id="exportRuleSetButton" class="secondary" type="button">このセットを書き出す</button>
+          <button id="importRuleSetButton" class="secondary" type="button">セットを読み込む</button>
+          <input id="importRuleSetInput" type="file" accept="application/json,.json" hidden>
+        </div>
+        <p class="hint">切り替えだけではタブを閉じません。新規作成時は現在のルールをコピーします。書き出したセットは、名前が重なる場合は自動で別名を付けて追加されます。</p>
         <p id="ruleSetMessage" class="message" role="status" aria-live="polite"></p>
       </div>
     </details>
@@ -149,6 +154,24 @@
       <p class="hint">すべてのタブは開く前に確認しています。閉じたタブは「直前に閉じたタブを復元」で戻せます（Chrome の履歴からも復元できます）。</p>
     </section>
 
+    <details class="panel collapsible" aria-labelledby="tab-groups-title">
+      <summary class="details-summary">
+        <span class="summary-heading">
+          <span class="section-kicker">TAB GROUPS</span>
+          <span id="tab-groups-title" class="summary-title" role="heading" aria-level="2">タブグループ保護</span>
+        </span>
+        <span id="tabGroupsBadge" class="count-badge" aria-hidden="true">0</span>
+      </summary>
+      <div class="details-body">
+        <p class="hint">保護したグループ内のタブは、整理の対象から外して必ず残します（ピン留め保護と同じ扱い）。グループを閉じたり解除したりすると、その保護は自動的に無効になります。</p>
+        <div id="tabGroupsList" class="group-list"></div>
+        <div class="button-row form-buttons">
+          <button id="refreshTabGroupsButton" class="secondary" type="button">グループ一覧を更新</button>
+        </div>
+        <p id="tabGroupsMessage" class="message" role="status" aria-live="polite"></p>
+      </div>
+    </details>
+
     <details class="panel collapsible" aria-labelledby="config-file-title">
       <summary class="details-summary">
         <span class="summary-heading">
@@ -158,7 +181,7 @@
         <span id="configFileBadge" class="status-badge">未連携</span>
       </summary>
       <div class="details-body">
-        <p class="hint">AIエージェントが編集した JSON 設定ファイルを読み込みます。連携中はプレビュー時に最新内容を確認し、ファイルが変更されていれば現在の設定に反映します（ファイル → 拡張機能の一方向）。GUI での変更は、次にファイルが変更されるまで保持されます。自動ではタブを閉じません。</p>
+        <p class="hint">AIエージェントが編集した JSON 設定ファイルを読み込みます。連携中はプレビュー時に最新内容を確認し、ファイルに変更があれば差分を表示します。反映するには「変更内容を適用」を押してください（ファイル → 拡張機能の一方向）。GUI での変更は、次にファイルが変更されるまで保持されます。自動ではタブを閉じません。</p>
         <p id="configFileStatus" class="config-file-status">設定ファイルは未選択です。</p>
         <div class="button-row">
           <button id="chooseConfigFileButton" class="secondary" type="button">設定ファイルを選択</button>
@@ -166,6 +189,14 @@
           <button id="unlinkConfigFileButton" class="text-button danger-outline" type="button" disabled>連携解除</button>
           <label class="secondary import-label" for="configFileInput">ファイルを選ぶ（互換）</label>
           <input id="configFileInput" type="file" accept="application/json,.json" hidden>
+        </div>
+        <div id="configDiffPanel" class="diff-panel" hidden>
+          <p id="configDiffSummary" class="diff-summary" role="status"></p>
+          <ul id="configDiffList" class="diff-list"></ul>
+          <div class="button-row form-buttons">
+            <button id="applyConfigDiffButton" class="danger" type="button">変更内容を適用</button>
+            <button id="cancelConfigDiffButton" class="secondary" type="button">取り消す</button>
+          </div>
         </div>
         <p id="configFileMessage" class="message" role="status" aria-live="polite"></p>
       </div>
@@ -264,6 +295,7 @@
     </details>
   </main>
   <script src="core.js"></script>
+  <script src="matcher-client.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

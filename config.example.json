@@ -8,6 +8,7 @@
     "mode": "keep-matching",
     "windowScope": "all",
     "protectPinned": true,
+    "protectedGroupIds": [],
     "historyEnabled": true,
     "historySaveTabUrls": false,
     "activeRuleSetId": "work",

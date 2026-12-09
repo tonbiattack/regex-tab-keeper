@@ -11,13 +11,24 @@
 |ルール|1ルールセットにつき最大100件。名前付きルールセットを最大20件|
 |設定保存|Chrome拡張機能のローカルストレージ|
 |設定ファイル|JSONのエクスポート・インポート、File System Access API によるファイル連携|
-|実行保護|プレビュー、設定と対象タブのフィンガープリント照合、確認ダイアログ、ピン留め保護|
+|実行保護|プレビュー、設定と対象タブのフィンガープリント照合、確認ダイアログ、ピン留め保護、保護タブグループ、危険な正規表現の検出|
 |履歴|直近50件の実行結果。閉じたタブは直近200件まで「元に戻す」で復元可能|
 |通信・収集|外部サーバーへの送信や分析は行いません。ルールは Chrome のローカルストレージにのみ保存されます。|
+|権限|`storage`、`tabs`、`tabGroups`|
 
 ![Regex Tab Keeper icon](icons/icon-128.png)
 
 タブの重なり、正規表現のワイルドカード、残す操作を表すチェックマークを組み合わせたアイコンを、ツールバーと拡張機能管理画面に表示します。
+
+![Regex Tab Keeper の画面](docs/demo.gif)
+
+|ルールと整理の設定|対象タブの確認|
+|---|---|
+|![整理の設定](docs/screenshots/01-rules.png)|![プレビュー](docs/screenshots/03-preview.png)|
+|**設定ファイルの差分**|**URL 一致テスト**|
+|![設定ファイルの差分](docs/screenshots/04-config-diff.png)|![正規表現テスター](docs/screenshots/05-regex-tester.png)|
+
+登録済みルールの一覧は [02-rules-list.png](docs/screenshots/02-rules-list.png) にあります。スクリーンショットは実際に Chromium へ拡張機能を読み込んで撮影しています（[撮影手順](docs/e2e-chrome.md)）。
 
 ## 導入
 
@@ -110,6 +121,8 @@ Chromeで `chrome://extensions` を開き、**デベロッパーモード**を�
 |対象タブの照合|プレビュー時の対象タブのフィンガープリントと実行時のタブ集合を比較し、増減があれば削除しません。|
 |確認ダイアログ|実行ボタンの後に、閉じる件数と残す件数を表示した確認ダイアログを出します。|
 |ピン留め保護|ピン留めタブは削除対象から除外します（設定で解除可能）。|
+|保護タブグループ|指定したタブグループ内のタブは削除対象から除外します（設定で解除可能）。|
+|危険な正規表現|過剰なバックトラッキングを起こしやすいパターンを検出します。検出した状態ではプレビューで実行を止め、バックグラウンド側でも削除を拒否します。照合は Worker 上でタイムアウト付きで実行し、時間がかかりすぎるタブは閉じずに保護します。|
 |対象範囲|すべてのウィンドウ、または現在のウィンドウだけを対象にします。閉じる対象はプレビューに表示されたタブに限られます。|
 |設定移行検証|1MB超のファイル、別形式のJSON、不正な正規表現、範囲外の値（ルール数・ルールセット数など）を含む設定は読み込みません。|
 
@@ -122,6 +135,7 @@ Chromeの標準機能により、閉じたタブは履歴から復元できる�
 - スキーマ: [`schema/config.schema.json`](schema/config.schema.json)（JSON Schema draft 2020-12）
 - 例: [`config.example.json`](config.example.json)
 - AI エージェント向け手順: [`skills/regex-tab-keeper-config/SKILL.md`](skills/regex-tab-keeper-config/SKILL.md)
+- AI にタブ整理を頼むときの手順とプロンプト例: [AI でタブを整理するためのガイド](docs/ai-tab-curation-guide.md)
 
 編集したファイルは次のコマンドで検証できます（JSON 構文、制約、正規表現のコンパイル、意味の警告）。
 
@@ -148,6 +162,14 @@ npm run check
 node --test
 ```
 
+配布用の ZIP（Chrome ウェブストアへアップロードする形式）は次のコマンドで作れます。`dist/regex-tab-keeper-<version>.zip` が生成されます。
+
+```bash
+npm run dist
+```
+
+ストア掲載用の文言・プライバシーポリシー・スクリーンショット一覧は [ストア掲載情報](docs/store-listing.md) と [プライバシーポリシー](docs/privacy-policy.md) にまとめています。実ブラウザでの確認手順は [実ブラウザでの動作確認](docs/e2e-chrome.md) を参照してください。
+
 個別のテストは `node --test test/core.test.js` のようにファイルを指定します。テストは外部ライブラリではなく、Node.js 組み込みの `node:test` と `node:assert/strict` で書かれています。使用ライブラリの判別方法と構文検査の手順は [実装解説](docs/implementation-guide.md#テストで使用しているライブラリの判別方法) にまとめています。
 
 Chrome に読み込んで確認する場合は、上記の自動テスト後に `chrome://extensions` から「再読み込み」を押し、専用のテスト用ウィンドウでプレビュー・各モード・復元を確認してください。普段使っているタブを使った削除操作の検証は避けます。
@@ -156,15 +178,22 @@ Chrome に読み込んで確認する場合は、上記の自動テスト後に 
 |---|---|
 |`manifest.json`|Manifest V3、ポップアップ、サービスワーカー、権限、キーボードショートカットを定義します。|
 |`icons/`|ツールバーと拡張機能管理画面で使う16/32/48/128pxのPNGアイコンです。|
-|`core.js`|正規表現の検証、ルール正規化、URL照合、タブ分類（3モード）、ルールセット、設定移行、タブ一覧・履歴の整形を実装します。|
+|`core.js`|正規表現の検証・危険パターンの検出、ルール正規化、URL照合、タブ分類（3モード）、ルールセット、設定移行、タブ一覧・履歴の整形を実装します。|
+|`matcher-client.js` / `matcher-worker.js`|正規表現の照合を Worker 上でタイムアウト付きで実行します（popup・background で共用）。|
 |`background.js`|タブ取得、プレビュー生成、設定・タブ集合の照合後の一括削除、復元、履歴、タブ一覧、ショートカット起動を担当します。|
 |`popup.html` / `popup.css` / `popup.js`|設定編集、プレビュー、正規表現テスター、ファイル連携、履歴、復元、エクスポートの画面を提供します。|
 |`tools/validate-config.js`|設定ファイルを検証する CLI です（`npm run validate-config`）。|
 |`schema/config.schema.json`|設定ファイルの JSON Schema です。|
 |`config.example.json`|version 2 の設定例です。|
 |`skills/regex-tab-keeper-config/SKILL.md`|AI エージェント向けの編集・検証手順です。|
-|`test/core.test.js`|正規表現、ルール正規化、タブ分類、ルールセット、設定移行、タブ一覧、履歴を検証します。|
-|`test/background.test.js`|Chrome API をモックし、プレビュー・削除前の安全チェック・復元・履歴を検証します。|
+|`test/core.test.js`|正規表現、ルール正規化、タブ分類、ルールセット、設定移行、タブ一覧、履歴、危険パターン、設定差分を検証します。|
+|`test/background.test.js`|Chrome API をモックし、プレビュー・削除前の安全チェック・復元・履歴・危険な正規表現での中断を検証します。|
+|`test/matcher.test.js`|Worker 経由の照合、エラー、タイムアウトを検証します。|
+|`test/manifest.test.js`|manifest の権限・バージョンと各ファイルの存在を検証します。|
+|`test/tools.test.js`|設定ファイル検証 CLI を検証します。|
+|`scripts/build-dist.mjs`|配布用 ZIP を作成します（`npm run dist`）。|
+|`scripts/capture-docs.mjs`|起動済み Chromium へ CDP で接続し、README 用のスクリーンショットを撮影します。|
+|`docs/`|実装解説、AI 連携ガイド、ストア掲載情報、プライバシーポリシー、実機確認手順、スクリーンショット。|
 |`.github/workflows/ci.yml`|pull request と `main` への push で `npm run check` を実行します。|
 
 アーキテクチャと処理の詳細は [実装解説](docs/implementation-guide.md) を参照してください。
