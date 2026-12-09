@@ -1,0 +1,67 @@
+{
+  "$schema": "./schema/config.schema.json",
+  "format": "regex-tab-keeper",
+  "version": 2,
+  "exportedAt": "2026-12-09T00:00:00.000Z",
+  "settings": {
+    "enabled": true,
+    "mode": "keep-matching",
+    "windowScope": "all",
+    "protectPinned": true,
+    "historyEnabled": true,
+    "historySaveTabUrls": false,
+    "activeRuleSetId": "work",
+    "rules": [
+      {
+        "id": "work-docs",
+        "pattern": "^https://docs\\.example\\.com/",
+        "flags": "i",
+        "enabled": true
+      },
+      {
+        "id": "work-dashboard",
+        "pattern": "^https://(app|admin)\\.example\\.com/",
+        "flags": "",
+        "enabled": true
+      }
+    ],
+    "ruleSets": [
+      {
+        "id": "work",
+        "name": "仕事用",
+        "rules": [
+          {
+            "id": "work-docs",
+            "pattern": "^https://docs\\.example\\.com/",
+            "flags": "i",
+            "enabled": true
+          },
+          {
+            "id": "work-dashboard",
+            "pattern": "^https://(app|admin)\\.example\\.com/",
+            "flags": "",
+            "enabled": true
+          }
+        ]
+      },
+      {
+        "id": "research",
+        "name": "調査用",
+        "rules": [
+          {
+            "id": "research-search",
+            "pattern": "^https://(www\\.)?google\\.com/search",
+            "flags": "",
+            "enabled": true
+          },
+          {
+            "id": "research-scholar",
+            "pattern": "^https://scholar\\.google\\.com/",
+            "flags": "",
+            "enabled": false
+          }
+        ]
+      }
+    ]
+  }
+}

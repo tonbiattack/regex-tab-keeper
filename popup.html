@@ -9,9 +9,11 @@
 <body>
   <main>
     <header class="app-header">
-      <p class="eyebrow">TAB MANAGEMENT</p>
-      <h1>Regex Tab Keeper</h1>
-      <p class="lead">一致する URL のタブだけを残します。</p>
+      <div>
+        <p class="eyebrow">TAB MANAGEMENT</p>
+        <h1>Regex Tab Keeper</h1>
+      </div>
+      <button id="openInTabButton" class="text-button small" type="button">タブで開く</button>
     </header>
 
     <section class="panel switch-panel" aria-label="有効設定">
@@ -26,9 +28,38 @@
       </label>
     </section>
 
-    <section class="notice" aria-label="安全確認">
-      <strong>実行前に確認</strong>
-      <p>すべての Chrome ウィンドウで、以下の有効な正規表現に一致しないタブを閉じます。閉じたタブは Chrome の履歴から復元できる場合があります。</p>
+    <section id="scopeNotice" class="notice" aria-label="実行内容の確認">
+      <strong id="scopeNoticeTitle">実行前に確認</strong>
+      <p id="scopeNoticeText">整理の対象を確認してください。</p>
+    </section>
+
+    <section class="panel" aria-labelledby="organize-title">
+      <div class="section-heading compact">
+        <div>
+          <p class="section-kicker">ORGANIZE</p>
+          <h2 id="organize-title">整理の設定</h2>
+        </div>
+      </div>
+
+      <label for="modeSelect">実行モード</label>
+      <select id="modeSelect">
+        <option value="keep-matching">保持モード（一致するタブを残す）</option>
+        <option value="close-matching">逆マッチモード（一致するタブだけを閉じる）</option>
+        <option value="dedupe-url">重複URL整理（同一URLを1件だけ残す）</option>
+      </select>
+      <p class="hint">切り替えだけではタブを閉じません。実行前にプレビューの内容を確認してください。</p>
+
+      <label for="windowScopeSelect">対象ウィンドウ</label>
+      <select id="windowScopeSelect">
+        <option value="all">アクセス可能なすべてのウィンドウ</option>
+        <option value="current">現在のウィンドウのみ</option>
+      </select>
+
+      <label class="inline-check setting-check">
+        <input id="protectPinned" type="checkbox" checked>
+        ピン留めタブを保護する（既定で有効）
+      </label>
+      <p class="hint">保護中は、ルールに一致しなくてもピン留めタブを閉じません。解除すると他のタブと同じ扱いになります。</p>
     </section>
 
     <section class="panel" aria-labelledby="rule-form-title">
@@ -43,7 +74,7 @@
       <form id="ruleForm" novalidate>
         <input id="editingId" type="hidden">
         <label for="pattern">URL 正規表現</label>
-        <input id="pattern" name="pattern" type="text" spellcheck="false" autocomplete="off" required placeholder="^https://example\\.com/">
+        <input id="pattern" name="pattern" type="text" spellcheck="false" autocomplete="off" required placeholder="^https://example\.com/">
         <p class="hint"><code>^</code> と <code>$</code> で範囲を固定できます。例: <code>^https://(www\.)?example\.com/</code></p>
 
         <label for="flags">フラグ <span class="optional">任意</span></label>
@@ -68,6 +99,30 @@
       <div id="ruleList" class="rule-list"></div>
     </section>
 
+    <details class="panel collapsible" aria-labelledby="rule-set-title">
+      <summary class="details-summary">
+        <span class="summary-heading">
+          <span class="section-kicker">RULE SETS</span>
+          <span id="rule-set-title" class="summary-title" role="heading" aria-level="2">ルールセット（プリセット）</span>
+        </span>
+        <span id="ruleSetBadge" class="count-badge" aria-hidden="true">1</span>
+      </summary>
+      <div class="details-body">
+        <label for="ruleSetSelect">使用中のルールセット</label>
+        <select id="ruleSetSelect"></select>
+        <label for="ruleSetName">ルールセット名 <span class="optional">作成・複製・名前変更用</span></label>
+        <input id="ruleSetName" type="text" maxlength="50" autocomplete="off" placeholder="例: 仕事">
+        <div class="button-row form-buttons">
+          <button id="createRuleSetButton" class="secondary" type="button">新規作成</button>
+          <button id="duplicateRuleSetButton" class="secondary" type="button">複製</button>
+          <button id="renameRuleSetButton" class="secondary" type="button">名前変更</button>
+          <button id="deleteRuleSetButton" class="text-button danger-outline" type="button">削除</button>
+        </div>
+        <p class="hint">切り替えだけではタブを閉じません。新規作成時は現在のルールをコピーします。</p>
+        <p id="ruleSetMessage" class="message" role="status" aria-live="polite"></p>
+      </div>
+    </details>
+
     <section class="panel action-panel" aria-labelledby="execute-title">
       <div>
         <p class="section-kicker">REVIEW &amp; RUN</p>
@@ -76,7 +131,10 @@
       </div>
       <div class="button-row">
         <button id="refreshPreviewButton" class="secondary" type="button">再読み込み</button>
-        <button id="closeButton" class="danger" type="button" disabled>一致しないタブを閉じる</button>
+        <button id="restoreButton" class="secondary" type="button" disabled>直前に閉じたタブを復元</button>
+      </div>
+      <div class="button-row">
+        <button id="closeButton" class="danger" type="button" disabled>タブを閉じる</button>
       </div>
       <p id="actionMessage" class="message" role="status" aria-live="polite"></p>
 
@@ -88,21 +146,122 @@
         <summary>閉じるタブ <span id="closeCount">0</span> 件</summary>
         <ul id="closeList" class="tab-list"></ul>
       </details>
+      <p class="hint">すべてのタブは開く前に確認しています。閉じたタブは「直前に閉じたタブを復元」で戻せます（Chrome の履歴からも復元できます）。</p>
     </section>
 
-    <section class="panel transfer-panel" aria-labelledby="transfer-title">
-      <div>
-        <p class="section-kicker">SETTINGS</p>
-        <h2 id="transfer-title">設定の移行</h2>
-        <p>ルールと有効状態を JSON で保存・復元できます。</p>
+    <details class="panel collapsible" aria-labelledby="config-file-title">
+      <summary class="details-summary">
+        <span class="summary-heading">
+          <span class="section-kicker">CONFIG FILE</span>
+          <span id="config-file-title" class="summary-title" role="heading" aria-level="2">設定ファイル連携（AI）</span>
+        </span>
+        <span id="configFileBadge" class="status-badge">未連携</span>
+      </summary>
+      <div class="details-body">
+        <p class="hint">AIエージェントが編集した JSON 設定ファイルを読み込みます。連携中はプレビュー時に最新内容を確認し、ファイルが変更されていれば現在の設定に反映します（ファイル → 拡張機能の一方向）。GUI での変更は、次にファイルが変更されるまで保持されます。自動ではタブを閉じません。</p>
+        <p id="configFileStatus" class="config-file-status">設定ファイルは未選択です。</p>
+        <div class="button-row">
+          <button id="chooseConfigFileButton" class="secondary" type="button">設定ファイルを選択</button>
+          <button id="reloadConfigFileButton" class="secondary" type="button" disabled>再読み込み</button>
+          <button id="unlinkConfigFileButton" class="text-button danger-outline" type="button" disabled>連携解除</button>
+          <label class="secondary import-label" for="configFileInput">ファイルを選ぶ（互換）</label>
+          <input id="configFileInput" type="file" accept="application/json,.json" hidden>
+        </div>
+        <p id="configFileMessage" class="message" role="status" aria-live="polite"></p>
       </div>
-      <div class="button-row">
-        <button id="exportButton" class="secondary" type="button">エクスポート</button>
-        <label class="secondary import-label" for="importInput">インポート</label>
-        <input id="importInput" type="file" accept="application/json,.json" hidden>
+    </details>
+
+    <details class="panel collapsible" aria-labelledby="test-url-title">
+      <summary class="details-summary">
+        <span class="summary-heading">
+          <span class="section-kicker">MATCH TEST</span>
+          <span id="test-url-title" class="summary-title" role="heading" aria-level="2">URL 一致テスト</span>
+        </span>
+      </summary>
+      <div class="details-body">
+        <label for="testUrlInput">テストする URL</label>
+        <input id="testUrlInput" type="text" spellcheck="false" autocomplete="off" placeholder="https://example.com/page">
+        <div class="button-row form-buttons">
+          <button id="testUrlButton" class="secondary" type="button">照合する</button>
+        </div>
+        <p id="testUrlSummary" class="test-summary"></p>
+        <ul id="testUrlResults" class="tab-list test-results"></ul>
+        <p id="testUrlMessage" class="message" role="status" aria-live="polite"></p>
       </div>
-      <p id="transferMessage" class="message" role="status" aria-live="polite"></p>
-    </section>
+    </details>
+
+    <details class="panel collapsible" aria-labelledby="history-title">
+      <summary class="details-summary">
+        <span class="summary-heading">
+          <span class="section-kicker">HISTORY</span>
+          <span id="history-title" class="summary-title" role="heading" aria-level="2">実行履歴</span>
+        </span>
+        <span id="historyBadge" class="count-badge" aria-hidden="true">0</span>
+      </summary>
+      <div class="details-body">
+        <label class="inline-check setting-check">
+          <input id="historyEnabledInput" type="checkbox" checked>
+          履歴をこの端末に保存する
+        </label>
+        <label class="inline-check setting-check">
+          <input id="historySaveUrlsInput" type="checkbox">
+          閉じたタブの URL を履歴に含める（任意）
+        </label>
+        <ul id="historyList" class="tab-list history-list"></ul>
+        <div class="button-row">
+          <button id="clearHistoryButton" class="text-button danger-outline" type="button">履歴を削除</button>
+        </div>
+        <p id="historyMessage" class="message" role="status" aria-live="polite"></p>
+        <p class="hint">履歴は外部送信しません。直前に閉じたタブの復元情報は、成功した整理ごとに上書きされます。</p>
+      </div>
+    </details>
+
+    <details class="panel collapsible transfer-panel" aria-labelledby="transfer-title">
+      <summary class="details-summary">
+        <span class="summary-heading">
+          <span class="section-kicker">SETTINGS</span>
+          <span id="transfer-title" class="summary-title" role="heading" aria-level="2">設定の移行・タブ一覧</span>
+        </span>
+      </summary>
+      <div class="details-body">
+        <p class="hint">ルール・ルールセット・モードを JSON で保存・復元できます。</p>
+        <div class="button-row">
+          <button id="exportButton" class="secondary" type="button">エクスポート</button>
+          <label class="secondary import-label" for="importInput">インポート</label>
+          <input id="importInput" type="file" accept="application/json,.json" hidden>
+        </div>
+        <p id="transferMessage" class="message" role="status" aria-live="polite"></p>
+
+        <h3 class="subsection-title">タブ一覧の出力（AI分析用）</h3>
+        <label for="tabExportScope">出力範囲</label>
+        <select id="tabExportScope">
+          <option value="all">すべてのウィンドウ</option>
+          <option value="current">現在のウィンドウのみ</option>
+        </select>
+        <fieldset class="field-grid">
+          <legend>出力項目</legend>
+          <label class="inline-check"><input id="exportFieldTitle" type="checkbox" checked> タイトル</label>
+          <label class="inline-check"><input id="exportFieldUrl" type="checkbox" checked> URL</label>
+          <label class="inline-check"><input id="exportFieldWindowId" type="checkbox" checked> ウィンドウID</label>
+          <label class="inline-check"><input id="exportFieldPinned" type="checkbox" checked> ピン留め</label>
+          <label class="inline-check"><input id="exportFieldIndex" type="checkbox"> 並び順</label>
+          <label class="inline-check"><input id="exportFieldActive" type="checkbox"> アクティブ</label>
+        </fieldset>
+        <label class="inline-check setting-check">
+          <input id="stripQueryCheckbox" type="checkbox">
+          クエリとフラグメントを取り除く
+        </label>
+        <label class="inline-check setting-check">
+          <input id="domainOnlyCheckbox" type="checkbox">
+          ドメイン（origin）のみ出力する
+        </label>
+        <div class="button-row form-buttons">
+          <button id="exportTabsButton" class="secondary" type="button">タブ一覧を JSON で出力</button>
+        </div>
+        <p id="tabExportMessage" class="message" role="status" aria-live="polite"></p>
+        <p class="hint">出力は自動送信されません。ダウンロードした JSON を、設定ファイル（config.example.json）のルール作りに利用できます。</p>
+      </div>
+    </details>
   </main>
   <script src="core.js"></script>
   <script src="popup.js"></script>
