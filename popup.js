@@ -11,6 +11,7 @@
     validateRuleInput,
     validateRuleSetName,
     normalizeSettings,
+    applyDefaults,
     createRuleSet,
     duplicateRuleSet,
     renameRuleSet,
@@ -57,7 +58,7 @@
   const CONFIG_HANDLE_KEY = "linked-config";
 
   const state = {
-    settings: normalizeSettings({}),
+    settings: applyDefaults({}),
     preview: null,
     restoreStatus: { available: false, count: 0, closedAt: "" },
     configHandle: null,
@@ -243,7 +244,7 @@
 
   async function loadSettings() {
     const raw = await storageGetAll();
-    const settings = normalizeSettings(raw);
+    const settings = applyDefaults(raw);
     state.settings = settings;
     if (!raw || !Object.prototype.hasOwnProperty.call(raw, "ruleSets")) {
       await persistSettings(settings);
