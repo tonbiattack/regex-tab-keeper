@@ -1,0 +1,143 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/tonbiattack/regex-tab-keeper/schema/config.schema.json",
+  "title": "Regex Tab Keeper 設定ファイル",
+  "description": "Regex Tab Keeper のエクスポート形式（version 2）と、AI エージェントが編集する設定ファイルのスキーマです。インポート側は version 1 と、settings を省略したフラット形式も受け付けますが、このスキーマは正規のエクスポート形式を表します。",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "エディタの入力補完用。拡張機能は無視します。"
+    },
+    "format": {
+      "const": "regex-tab-keeper",
+      "description": "設定ファイルの識別子。省略可。"
+    },
+    "version": {
+      "enum": [1, 2],
+      "description": "設定ファイル形式のバージョン。省略可（省略時は 1 として扱われます）。"
+    },
+    "exportedAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "エクスポート日時。インポート時は使いません。"
+    },
+    "settings": {
+      "$ref": "#/$defs/settings"
+    }
+  },
+  "required": ["settings"],
+  "$defs": {
+    "rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "ルールの識別子。省略時は自動生成されます。"
+        },
+        "pattern": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "description": "タブ URL に対して評価する JavaScript 正規表現。前後の空白は除去されます。"
+        },
+        "flags": {
+          "type": "string",
+          "pattern": "^[dgimsuvy]*$",
+          "description": "正規表現フラグ。利用できるのは d, g, i, m, s, u, v, y で、重複は認められません。"
+        },
+        "enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "false のルールは照合に使いません。"
+        }
+      },
+      "required": ["pattern"]
+    },
+    "ruleSet": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "ルールセットの識別子。省略時は自動生成されます。"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "ルールセット名。重複は認められません。"
+        },
+        "rules": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/rule"
+          }
+        }
+      },
+      "required": ["name", "rules"]
+    },
+    "settings": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "拡張機能全体の有効・無効。false のときはタブを閉じません。"
+        },
+        "mode": {
+          "enum": ["keep-matching", "close-matching", "dedupe-url"],
+          "default": "keep-matching",
+          "description": "keep-matching: 一致するタブを残す / close-matching: 一致するタブを閉じる / dedupe-url: 同一 URL の重複を整理する。"
+        },
+        "windowScope": {
+          "enum": ["all", "current"],
+          "default": "all",
+          "description": "all: すべてのウィンドウ / current: 現在のウィンドウだけ。"
+        },
+        "protectPinned": {
+          "type": "boolean",
+          "default": true,
+          "description": "true のとき、ピン留めタブは閉じる対象から除外します。"
+        },
+        "historyEnabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "実行履歴を保存するかどうか。"
+        },
+        "historySaveTabUrls": {
+          "type": "boolean",
+          "default": false,
+          "description": "実行履歴に閉じたタブの URL を残すかどうか。"
+        },
+        "activeRuleSetId": {
+          "type": "string",
+          "description": "使用中のルールセット ID。ruleSets に存在する ID を指定してください。"
+        },
+        "rules": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/rule"
+          },
+          "description": "使用中ルールセットのルールのミラー。インポート時は使用中ルールセットの内容が優先されます。"
+        },
+        "ruleSets": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/ruleSet"
+          },
+          "description": "名前付きルールセット。省略時は rules から既定ルールセットを生成します。"
+        }
+      }
+    }
+  }
+}

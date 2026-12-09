@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Regex Tab Keeper",
-  "version": "1.3.0",
+  "version": "2.0.0",
   "description": "URL正規表現に一致するタブを残し、それ以外のタブをまとめて閉じます。",
   "permissions": ["storage", "tabs"],
   "icons": {
@@ -20,5 +20,14 @@
   },
   "background": {
     "service_worker": "background.js"
+  },
+  "commands": {
+    "open-preview": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+K",
+        "mac": "Command+Shift+K"
+      },
+      "description": "Regex Tab Keeper の整理プレビューを開く"
+    }
   }
 }
