@@ -1,7 +1,7 @@
 importScripts("core.js", "matcher-client.js");
 
 const {
-  applyDefaults,
+  normalizeSettings,
   classifyTabs,
   compileEnabledRules,
   sanitizeClosedTabs,
@@ -47,7 +47,7 @@ function storageSet(values) {
 
 async function getSettings() {
   const raw = await storageGet(null);
-  const settings = applyDefaults(raw);
+  const settings = normalizeSettings(raw);
   const needsMigration = raw && typeof raw === "object" && !Object.prototype.hasOwnProperty.call(raw, "ruleSets") && Array.isArray(raw.rules);
   if (needsMigration) {
     try {

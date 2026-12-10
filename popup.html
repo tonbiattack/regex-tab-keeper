@@ -89,6 +89,23 @@
       </form>
     </section>
 
+    <details class="panel collapsible">
+      <summary class="details-summary">
+        <span class="summary-heading">
+          <span class="section-kicker">PRESET SITES</span>
+          <span class="summary-title" role="heading" aria-level="2">よく使うサイトから追加</span>
+        </span>
+      </summary>
+      <div class="details-body">
+        <p class="hint">チェックしたサイトの URL に一致するルールを、使用中のルールセットへ追加します。</p>
+        <div id="presetSiteList" class="preset-list" role="group" aria-label="よく使うサイト"></div>
+        <div class="button-row form-buttons">
+          <button id="addPresetSitesButton" class="secondary" type="button">選択したサイトを追加</button>
+        </div>
+        <p id="presetMessage" class="message" role="status" aria-live="polite"></p>
+      </div>
+    </details>
+
     <section class="panel" aria-labelledby="rules-title">
       <div class="section-heading compact">
         <div>

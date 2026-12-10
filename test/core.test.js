@@ -107,49 +107,33 @@ test("testUrlAgainstRules explains each rule and the mode decision", () => {
   assert.equal(core.testUrlAgainstRules("https://example.test/", [], { mode: "keep-matching" }).wouldKeep, null);
 });
 
-test("ships initial rules for common sites and matches their URLs", () => {
-  const defaults = core.DEFAULT_SETTINGS.rules;
-  assert.equal(defaults.length, core.DEFAULT_SITE_RULES.length);
-  assert.ok(defaults.length >= 10, "よく使うサイトをある程度登録しておく");
-
-  const urls = [
-    "https://github.com/tonbiattack/regex-tab-keeper",
-    "https://docs.google.com/document/d/abc",
-    "https://mail.google.com/mail/u/0/",
-    "https://www.notion.so/workspace",
-    "https://app.slack.com/client/T1",
-    "https://www.youtube.com/watch?v=1",
-    "https://x.com/home",
-    "https://qiita.com/teni2/items/1",
-    "https://zenn.dev/teni2",
-    "https://www.amazon.co.jp/dp/B0",
-    "https://chatgpt.com/",
-    "https://claude.ai/chat",
-    "https://chat.deepseek.com/"
-  ];
-  for (const url of urls) {
-    assert.equal(core.testUrlAgainstRules(url, defaults).wouldKeep, true, url);
+test("offers site presets for common sites", () => {
+  const presets = core.SITE_PRESETS;
+  assert.ok(presets.length >= 10, "よく使うサイトをある程度用意する");
+  const ids = new Set();
+  for (const preset of presets) {
+    assert.ok(preset.id && preset.name && preset.pattern, String(preset.id));
+    ids.add(preset.id);
+    assert.doesNotThrow(() => new RegExp(preset.pattern, "i"), preset.id);
   }
-  assert.equal(core.testUrlAgainstRules("https://evilgithub.com/", defaults).wouldKeep, false);
-  assert.equal(core.testUrlAgainstRules("https://example.com/", defaults).wouldKeep, false);
+  assert.equal(ids.size, presets.length);
+  assert.equal(core.DEFAULT_SETTINGS.rules.length, 0, "初期状態ではルールを自動登録しない");
 });
 
-test("applies default sites to empty storage but keeps explicit empty rules", () => {
-  const empty = core.applyDefaults({});
-  assert.equal(empty.rules.length, core.DEFAULT_SITE_RULES.length);
-  assert.deepEqual(empty.rules.map((rule) => rule.id), core.DEFAULT_SITE_RULES.map((rule) => rule.id));
-  assert.equal(empty.ruleSets.length, 1);
+test("adds selected presets to the active rule set without duplicates", () => {
+  const before = core.normalizeSettings({});
+  assert.equal(before.rules.length, 0);
 
-  const cleared = core.applyDefaults({ rules: [], ruleSets: [] });
-  assert.equal(cleared.rules.length, 0, "明示的な空ルールは既定値で上書きしない");
+  const next = core.addPresetSites(before, ["github", "notion", "unknown-site"]);
+  assert.equal(next.rules.length, 2);
+  assert.equal(next.ruleSets[0].rules.length, 2);
+  assert.equal(core.testUrlAgainstRules("https://github.com/tonbiattack", next.rules).wouldKeep, true);
+  assert.equal(core.testUrlAgainstRules("https://www.notion.so/workspace", next.rules).wouldKeep, true);
+  assert.equal(core.testUrlAgainstRules("https://evilgithub.com/", next.rules).wouldKeep, false);
 
-  const importedEmpty = core.applyDefaults(core.normalizeSettings({
-    enabled: true,
-    rules: [],
-    ruleSets: [{ id: "empty", name: "空", rules: [] }],
-    activeRuleSetId: "empty"
-  }));
-  assert.equal(importedEmpty.rules.length, 0);
+  const again = core.addPresetSites(next, ["github"]);
+  assert.equal(again.rules.length, 2, "登録済みのサイトは重複追加しない");
+  assert.equal(core.addPresetSites(before, []).rules.length, 0);
 });
 
 test("rule set operations rename, duplicate, switch, and never remove the last set", () => {

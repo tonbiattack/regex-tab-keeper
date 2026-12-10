@@ -34,14 +34,12 @@ Regex Tab Keeper は、URL の正規表現でタブの残す・閉じるを決�
 |`historyEnabled`|`true`|実行履歴を保存する|
 |`historySaveTabUrls`|`false`|履歴に閉じたタブの URL を残す|
 |`activeRuleSetId`|`"default-rule-set"`|使用中ルールセット|
-|`rules`|`DEFAULT_SITE_RULES`（13件）|使用中ルールセットのルールのミラー|
+|`rules`|`[]`|使用中ルールセットのルールのミラー|
 |`ruleSets`|`[]`|名前付きルールセット（最大20件）。空なら既定ルールセットを生成|
 
 ルールは `{ id, pattern, flags, enabled }` です。`core.js` の `validateRuleInput` は、空文字、500文字を超えるパターン、不正または重複したフラグ、JavaScript の `RegExp` としてコンパイルできない値を拒否します。保存済みの壊れたルールは通常読み込み時に除外します。一方、JSON インポートとファイル連携は `strict` モードで扱うため、不正なルールを含むファイル全体を拒否します。
 
-`normalizeSettings` は `ruleSets` があれば使用中ルールセットのルールから `rules` ミラーを導出します。旧バージョン（ルールセット導入前）のストレージを読んだ場合は `rules` から既定ルールセットを生成し、初回読み込み時に保存し直します。
-
-`applyDefaults` は保存値に `DEFAULT_SETTINGS` を補ってから正規化します。ストレージが空の初回起動でも `DEFAULT_SITE_RULES` の初期ルールが有効になります。保存値に `rules: []` が明示されている場合は、利用者が削除した結果として尊重し、既定値で上書きしません。ポップアップとサービスワーカーの両方がこの関数を使います。
+`normalizeSettings` は `ruleSets` があれば使用中ルールセットのルールから `rules` ミラーを導出します。旧バージョン（ルールセット導入前）のストレージを読んだ場合は `rules` から既定ルールセットを生成し、初回読み込み時に保存し直します。初期ルールは自動登録しません。ポップアップの「よく使うサイトから追加」で選んだサイトだけを、`addPresetSites` 経由で使用中ルールセットへ追加します（同じパターンは重複追加しない）。
 
 ルール照合時は `matchesAnyRule` と `testUrlAgainstRules` が各正規表現の `lastIndex` をゼロに戻します。これにより、`g` または `y` フラグ付きの正規表現でも、前のタブの照合状態が次のタブに影響しません。
 

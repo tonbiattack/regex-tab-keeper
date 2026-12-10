@@ -11,7 +11,8 @@
     validateRuleInput,
     validateRuleSetName,
     normalizeSettings,
-    applyDefaults,
+    addPresetSites,
+    SITE_PRESETS,
     createRuleSet,
     duplicateRuleSet,
     renameRuleSet,
@@ -58,7 +59,7 @@
   const CONFIG_HANDLE_KEY = "linked-config";
 
   const state = {
-    settings: applyDefaults({}),
+    settings: normalizeSettings({}),
     preview: null,
     restoreStatus: { available: false, count: 0, closedAt: "" },
     configHandle: null,
@@ -91,6 +92,9 @@
     formMessage: $("#formMessage"),
     ruleCount: $("#ruleCount"),
     ruleList: $("#ruleList"),
+    presetSiteList: $("#presetSiteList"),
+    addPresetSitesButton: $("#addPresetSitesButton"),
+    presetMessage: $("#presetMessage"),
     ruleSetSelect: $("#ruleSetSelect"),
     ruleSetName: $("#ruleSetName"),
     ruleSetBadge: $("#ruleSetBadge"),
@@ -244,7 +248,7 @@
 
   async function loadSettings() {
     const raw = await storageGetAll();
-    const settings = applyDefaults(raw);
+    const settings = normalizeSettings(raw);
     state.settings = settings;
     if (!raw || !Object.prototype.hasOwnProperty.call(raw, "ruleSets")) {
       await persistSettings(settings);
@@ -260,6 +264,7 @@
     renderNotice();
     renderRuleSets();
     renderRules();
+    renderPresetSites();
     renderTabGroups();
     renderHistory();
   }
@@ -332,6 +337,48 @@
       return;
     }
     for (const rule of rules) elements.ruleList.append(createRuleCard(rule));
+  }
+
+  function renderPresetSites() {
+    const existing = new Set(state.settings.rules.map((rule) => rule.pattern));
+    elements.presetSiteList.replaceChildren();
+    for (const preset of SITE_PRESETS) {
+      const label = document.createElement("label");
+      label.className = "preset-item";
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.value = preset.id;
+      const registered = existing.has(preset.pattern);
+      checkbox.disabled = registered;
+      const text = document.createElement("span");
+      text.textContent = registered ? `${preset.name}（登録済み）` : preset.name;
+      label.append(checkbox, text);
+      elements.presetSiteList.append(label);
+    }
+  }
+
+  async function handleAddPresetSites() {
+    const checked = [...elements.presetSiteList.querySelectorAll("input[type='checkbox']:checked")];
+    if (checked.length === 0) {
+      setMessage(elements.presetMessage, "追加するサイトを選択してください。", "error");
+      return;
+    }
+    const before = state.settings.rules.length;
+    let next;
+    try {
+      next = addPresetSites(state.settings, checked.map((item) => item.value));
+    } catch (error) {
+      setMessage(elements.presetMessage, error.message, "error");
+      return;
+    }
+    const added = next.rules.length - before;
+    if (added === 0) {
+      setMessage(elements.presetMessage, "選択したサイトはすでに登録されています。", "info");
+      return;
+    }
+    await persistSettings(next);
+    renderAll();
+    setMessage(elements.presetMessage, `${added} 件のサイトを追加しました。`, "ok");
   }
 
   function createRuleCard(rule) {
@@ -1584,6 +1631,7 @@
     });
 
     elements.ruleForm.addEventListener("submit", handleSubmit);
+    elements.addPresetSitesButton.addEventListener("click", handleAddPresetSites);
     elements.cancelButton.addEventListener("click", () => {
       resetForm();
       setMessage(elements.formMessage, "");
