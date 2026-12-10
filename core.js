@@ -1,26 +1,36 @@
 (() => {
   "use strict";
 
-  // よく使うサイトの初期ルール。chrome-tab-organizer のグループ定義を参考にしている。
-  const DEFAULT_SITE_RULES = Object.freeze([
-    Object.freeze({ id: "site-github", pattern: "^https://(?:[^/]+\\.)?github\\.com(?:/|$)", flags: "i", enabled: true }),
-    Object.freeze({ id: "site-google-workspace", pattern: "^https://(?:docs|drive|sheets|slides)\\.google\\.com/", flags: "i", enabled: true }),
-    Object.freeze({ id: "site-gmail", pattern: "^https://mail\\.google\\.com/", flags: "i", enabled: true }),
-    Object.freeze({ id: "site-notion", pattern: "^https://(?:[^/]+\\.)?notion\\.(?:so|site)/", flags: "i", enabled: true }),
-    Object.freeze({ id: "site-slack", pattern: "^https://app\\.slack\\.com/", flags: "i", enabled: true }),
-    Object.freeze({ id: "site-youtube", pattern: "^https://(?:[^/]+\\.)?(?:youtube\\.com|youtu\\.be)/", flags: "i", enabled: true }),
-    Object.freeze({ id: "site-x", pattern: "^https://(?:[^/]+\\.)?(?:x\\.com|twitter\\.com|t\\.co)/", flags: "i", enabled: true }),
-    Object.freeze({ id: "site-qiita", pattern: "^https://qiita\\.com/", flags: "i", enabled: true }),
-    Object.freeze({ id: "site-zenn", pattern: "^https://zenn\\.dev/", flags: "i", enabled: true }),
-    Object.freeze({ id: "site-amazon", pattern: "^https://(?:[^/]+\\.)?amazon\\.co\\.jp/", flags: "i", enabled: true }),
-    Object.freeze({ id: "site-chatgpt", pattern: "^https://(?:chatgpt\\.com|chat\\.openai\\.com)/", flags: "i", enabled: true }),
-    Object.freeze({ id: "site-claude", pattern: "^https://claude\\.ai/", flags: "i", enabled: true }),
-    Object.freeze({ id: "site-deepseek", pattern: "^https://(?:chat\\.)?deepseek\\.com/", flags: "i", enabled: true })
+  // ポップアップから選んで追加できるサイトのプリセット。
+  // chrome-tab-organizer のグループ定義を参考にしている。
+  const SITE_PRESETS = Object.freeze([
+    Object.freeze({ id: "github", name: "GitHub", pattern: "^https://(?:[^/]+\\.)?github\\.com(?:/|$)" }),
+    Object.freeze({ id: "google-workspace", name: "Google ドライブ・ドキュメント", pattern: "^https://(?:docs|drive|sheets|slides)\\.google\\.com/" }),
+    Object.freeze({ id: "gmail", name: "Gmail", pattern: "^https://mail\\.google\\.com/" }),
+    Object.freeze({ id: "google-calendar", name: "Google カレンダー", pattern: "^https://calendar\\.google\\.com/" }),
+    Object.freeze({ id: "google-maps", name: "Google マップ", pattern: "^https://(?:www\\.)?google\\.com/maps" }),
+    Object.freeze({ id: "notion", name: "Notion", pattern: "^https://(?:[^/]+\\.)?notion\\.(?:so|site)/" }),
+    Object.freeze({ id: "slack", name: "Slack", pattern: "^https://app\\.slack\\.com/" }),
+    Object.freeze({ id: "youtube", name: "YouTube", pattern: "^https://(?:[^/]+\\.)?(?:youtube\\.com|youtu\\.be)/" }),
+    Object.freeze({ id: "x", name: "X（Twitter）", pattern: "^https://(?:[^/]+\\.)?(?:x\\.com|twitter\\.com|t\\.co)/" }),
+    Object.freeze({ id: "qiita", name: "Qiita", pattern: "^https://qiita\\.com/" }),
+    Object.freeze({ id: "zenn", name: "Zenn", pattern: "^https://zenn\\.dev/" }),
+    Object.freeze({ id: "note", name: "note", pattern: "^https://note\\.com/" }),
+    Object.freeze({ id: "hatena", name: "はてな", pattern: "^https://(?:[^/]+\\.)?(?:hatena\\.ne\\.jp|hatenablog\\.com)/" }),
+    Object.freeze({ id: "amazon", name: "Amazon（.co.jp）", pattern: "^https://(?:[^/]+\\.)?amazon\\.co\\.jp/" }),
+    Object.freeze({ id: "chatgpt", name: "ChatGPT", pattern: "^https://(?:chatgpt\\.com|chat\\.openai\\.com)/" }),
+    Object.freeze({ id: "claude", name: "Claude", pattern: "^https://claude\\.ai/" }),
+    Object.freeze({ id: "deepseek", name: "DeepSeek", pattern: "^https://(?:chat\\.)?deepseek\\.com/" }),
+    Object.freeze({ id: "gemini", name: "Gemini", pattern: "^https://gemini\\.google\\.com/" }),
+    Object.freeze({ id: "figma", name: "Figma", pattern: "^https://(?:[^/]+\\.)?figma\\.com/" }),
+    Object.freeze({ id: "stackoverflow", name: "Stack Overflow", pattern: "^https://stackoverflow\\.com/" }),
+    Object.freeze({ id: "atlassian", name: "Jira / Confluence", pattern: "^https://(?:[^/]+\\.)?atlassian\\.net/" }),
+    Object.freeze({ id: "discord", name: "Discord", pattern: "^https://(?:[^/]+\\.)?discord\\.com/" })
   ]);
 
   const DEFAULT_SETTINGS = Object.freeze({
     enabled: true,
-    rules: DEFAULT_SITE_RULES,
+    rules: [],
     mode: "keep-matching",
     windowScope: "all",
     protectPinned: true,
@@ -395,10 +405,22 @@
     };
   }
 
-  // 保存値に既定値を補ってから正規化する。空のストレージでも初期ルールが有効になる。
-  function applyDefaults(rawValue) {
-    const raw = rawValue && typeof rawValue === "object" && !Array.isArray(rawValue) ? rawValue : {};
-    return normalizeSettings({ ...DEFAULT_SETTINGS, ...raw });
+  // 選択したサイトプリセットを、使用中ルールセットへ重複なく追加する。
+  function addPresetSites(settings, presetIds) {
+    const normalized = normalizeSettings(settings);
+    const byId = new Map(SITE_PRESETS.map((preset) => [preset.id, preset]));
+    const patterns = new Set(normalized.rules.map((rule) => rule.pattern));
+    const rules = cloneRules(normalized.rules);
+    for (const presetId of Array.isArray(presetIds) ? presetIds : []) {
+      const preset = byId.get(presetId);
+      if (!preset || patterns.has(preset.pattern)) continue;
+      if (rules.length >= MAX_RULES) {
+        throw new Error(`ルールは最大 ${MAX_RULES} 件までです。`);
+      }
+      patterns.add(preset.pattern);
+      rules.push({ id: createId(), pattern: preset.pattern, flags: "i", enabled: true });
+    }
+    return updateActiveRuleSetRules(normalized, rules);
   }
 
   function getActiveRuleSet(settings) {
@@ -1027,8 +1049,8 @@
 
   const api = {
     DEFAULT_SETTINGS,
-    DEFAULT_SITE_RULES,
-    applyDefaults,
+    SITE_PRESETS,
+    addPresetSites,
     MAX_RULES,
     MAX_PATTERN_LENGTH,
     MAX_RULE_SETS,
