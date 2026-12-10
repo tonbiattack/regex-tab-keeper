@@ -28,6 +28,8 @@
 |![整理の設定](docs/screenshots/01-rules.png)|![プレビュー](docs/screenshots/03-preview.png)|
 |**設定ファイルの差分**|**URL 一致テスト**|
 |![設定ファイルの差分](docs/screenshots/04-config-diff.png)|![正規表現テスター](docs/screenshots/05-regex-tester.png)|
+|**よく使うサイトから追加**| |
+|![サイトプリセット](docs/screenshots/06-presets.png)| |
 
 登録済みルールの一覧は [02-rules-list.png](docs/screenshots/02-rules-list.png) にあります。スクリーンショットは実際に Chromium へ拡張機能を読み込んで撮影しています（[撮影手順](docs/e2e-chrome.md)）。
 
